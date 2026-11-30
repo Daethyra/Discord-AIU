@@ -4,7 +4,7 @@ import logging
 import argparse
 import random
 import requests
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, UnidentifiedImageError # type: ignore
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from requests.exceptions import HTTPError, RequestException
 from queue import Queue
@@ -18,7 +18,6 @@ HARDCODED_WEBHOOK_URL = None  # or set to "https://discord.com/api/webhooks/..."
 DEFAULT_FOLDER_PATH = './images/'
 
 def setup_logging():
-    """Setup proper logging to both file and stdout with consistent behavior"""
     logger = logging.getLogger()
     logger.setLevel(logging.INFO)
     
@@ -49,14 +48,11 @@ def setup_logging():
 logger = setup_logging()
 
 class DiscordImageUploader:
-    """
-    A production-grade class to upload images to Discord via webhook.
-    Supports individual images, folders, and random selection.
-    """
     def __init__(self, webhook_url: str, max_workers: int = 3,
                  min_image_size: int = 2000, max_image_size: int = 20000000,
                  min_image_width: int = 32, min_image_height: int = 32,
-                 max_retries: int = 2, backoff_delay: int = 10):
+                 max_retries: int = 2, backoff_delay: int = 10,
+                 post_name: bool = False):
         """
         Initialize DiscordImageUploader with configurable parameters.
         
@@ -69,6 +65,7 @@ class DiscordImageUploader:
             min_image_height (int): Minimum image height in pixels (default: 32)
             max_retries (int): Maximum retry attempts (default: 2)
             backoff_delay (int): Initial backoff delay in seconds (default: 10)
+            post_name (bool): Whether to post the image filename as text content (default: False)
         """
         self.webhook_url = webhook_url
         self.max_workers = max_workers
@@ -78,20 +75,11 @@ class DiscordImageUploader:
         self.min_image_height = min_image_height
         self.max_retries = max_retries
         self.backoff_delay = backoff_delay
+        self.post_name = post_name
         self.metrics = {"sent": 0, "failed": 0, "retried": 0}
         self.failed_queue = Queue()
     
     def validate_image(self, image_path: str) -> None:
-        """
-        Validate the size and dimensions of the image.
-        
-        Parameters:
-            image_path (str): Path to the image file.
-            
-        Raises:
-            ValueError: If the image size or dimensions are invalid.
-            UnidentifiedImageError: If the image cannot be opened.
-        """
         if not os.path.exists(image_path):
             raise ValueError(f"Image file does not exist: {image_path}")
             
@@ -107,16 +95,6 @@ class DiscordImageUploader:
                 raise ValueError(f"Image dimensions too small: {image_path} ({width}x{height} < {self.min_image_width}x{self.min_image_height})")
 
     def send_image(self, image_path: str, session: requests.Session) -> str:
-        """
-        Upload an image to Discord with retry logic.
-        
-        Parameters:
-            image_path (str): Path to the image file.
-            session (requests.Session): Requests session for connection pooling.
-            
-        Returns:
-            str: Status indicating 'sent' or 'failed'
-        """
         retries = 0
         current_backoff = self.backoff_delay
         
@@ -124,18 +102,22 @@ class DiscordImageUploader:
             try:
                 self.validate_image(image_path)
                 with open(image_path, 'rb') as img_file:
+                    payload = None
+                    if self.post_name:
+                        payload = {'content': os.path.basename(image_path)}
                     response = session.post(
                         self.webhook_url, 
+                        data=payload,
                         files={'file': (os.path.basename(image_path), img_file)},
                         timeout=30
                     )
                     response.raise_for_status()
                     self.metrics["sent"] += 1
-                    logger.info(f"✅ Successfully sent: {image_path}")
+                    logger.info(f"Successfully sent: {image_path}")
                     return "sent"
                     
             except (HTTPError, RequestException, ValueError, UnidentifiedImageError) as e:
-                logger.warning(f"⚠️ Attempt {retries + 1}/{self.max_retries + 1} failed for {image_path}: {e}")
+                logger.warning(f"Attempt {retries + 1}/{self.max_retries + 1} failed for {image_path}: {e}")
                 self.metrics["retried"] += 1
                 
                 if retries == self.max_retries:
@@ -145,18 +127,17 @@ class DiscordImageUploader:
                 retries += 1
                 current_backoff *= 2  # Exponential backoff
         
-        logger.error(f"❌ Failed after {self.max_retries + 1} attempts: {image_path}")
+        logger.error(f"Failed after {self.max_retries + 1} attempts: {image_path}")
         self.metrics["failed"] += 1
         self.failed_queue.put(image_path)
         return "failed"
     
     def resend_failed_images(self, session: requests.Session) -> None:
-        """Retry images that failed during initial upload."""
         if self.failed_queue.empty():
             return
             
         failed_count = self.failed_queue.qsize()
-        logger.info(f"🔄 Retrying {failed_count} failed images...")
+        logger.info(f"Retrying {failed_count} failed images...")
         
         with ThreadPoolExecutor(max_workers=min(self.max_workers, failed_count)) as executor:
             futures = {
@@ -169,21 +150,15 @@ class DiscordImageUploader:
                 try:
                     future.result()
                 except Exception as e:
-                    logger.error(f"💥 Critical error during retry of {img_path}: {e}")
+                    logger.error(f"Critical error during retry of {img_path}: {e}")
 
     def upload_images(self, image_paths: list) -> None:
-        """
-        Upload multiple images with concurrent workers.
-        
-        Parameters:
-            image_paths (list): List of image file paths to upload
-        """
         if not image_paths:
-            logger.error("❌ No images provided for upload")
+            logger.error("No images provided for upload")
             return
 
         total_images = len(image_paths)
-        logger.info(f"🚀 Starting upload of {total_images} images with {self.max_workers} workers")
+        logger.info(f"Starting upload of {total_images} images with {self.max_workers} workers")
 
         with requests.Session() as session:
             # Initial upload pass
@@ -198,30 +173,21 @@ class DiscordImageUploader:
                     try:
                         future.result()
                     except Exception as e:
-                        logger.error(f"💥 Unexpected error with {img_path}: {e}")
+                        logger.error(f"Unexpected error with {img_path}: {e}")
                     
                     # Progress logging
                     if i % 10 == 0 or i == total_images:
-                        logger.info(f"📊 Progress: {i}/{total_images} | Metrics: {self.metrics}")
+                        logger.info(f"Progress: {i}/{total_images} | Metrics: {self.metrics}")
             
             # Final metrics after initial pass
-            logger.info(f"📈 Upload completed. Final metrics: {self.metrics}")
+            logger.info(f"Upload completed. Final metrics: {self.metrics}")
             
             # Retry failed images
             if not self.failed_queue.empty():
                 self.resend_failed_images(session)
-                logger.info(f"🎯 Final metrics after retries: {self.metrics}")
+                logger.info(f"Final metrics after retries: {self.metrics}")
 
 def find_images_in_folder(folder_path: str) -> list:
-    """
-    Recursively find all image files in a folder.
-    
-    Parameters:
-        folder_path (str): Path to search for images
-        
-    Returns:
-        list: List of absolute paths to image files
-    """
     if not os.path.exists(folder_path):
         raise FileNotFoundError(f"Folder does not exist: {folder_path}")
     
@@ -233,54 +199,21 @@ def find_images_in_folder(folder_path: str) -> list:
             if file.lower().endswith(supported_formats):
                 image_paths.append(os.path.abspath(os.path.join(root, file)))
     
-    logger.info(f"🔍 Found {len(image_paths)} images in {folder_path}")
+    logger.info(f"Found {len(image_paths)} images in {folder_path}")
     return image_paths
 
 def select_random_image(image_paths: list) -> list:
-    """
-    Select a single random image from a list.
-    
-    Parameters:
-        image_paths (list): List of image paths
-        
-    Returns:
-        list: List containing one random image path
-    """
     if not image_paths:
         raise ValueError("No images available for random selection")
     
     selected = random.choice(image_paths)
-    logger.info(f"🎲 Randomly selected: {selected}")
+    logger.info(f"Randomly selected: {selected}")
     return [selected]
 
 def main():
-    """CLI entry point with robust argument parsing and backward compatibility."""
     parser = argparse.ArgumentParser(
         description='Production-grade Discord image uploader',
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=f'''
-Examples:
-  # Backward compatible: Upload all images from default folder (if webhook is hardcoded)
-  python script.py
-  
-  # Upload all images from default folder with CLI webhook
-  python script.py --webhook-url "YOUR_WEBHOOK_URL"
-  
-  # Upload specific images
-  python script.py --webhook-url "URL" image1.jpg image2.png
-  
-  # Upload from custom folder
-  python script.py --webhook-url "URL" --folder "/path/to/images"
-  
-  # Send one random image from folder
-  python script.py --webhook-url "URL" --random
-  
-  # Custom configuration
-  python script.py --webhook-url "URL" --max-workers 10 --max-retries 3 --random
-  
-  # Legacy mode: Just run the script (requires HARDCODED_WEBHOOK_URL in script)
-  python script.py
-        '''
+        formatter_class=argparse.RawDescriptionHelpFormatter
     )
     
     # Webhook URL argument (optional if hardcoded)
@@ -308,6 +241,8 @@ Examples:
                        help='Maximum retry attempts (default: 2)')
     parser.add_argument('--backoff-delay', type=int, default=10,
                        help='Initial backoff delay in seconds (default: 10)')
+    parser.add_argument('--post-name', action='store_true',
+                       help='Post the image filename as text content alongside the media')
     
     # Positional arguments for individual images
     parser.add_argument('images', nargs='*', 
@@ -320,13 +255,13 @@ Examples:
         webhook_url = args.webhook_url or HARDCODED_WEBHOOK_URL
         
         if not webhook_url:
-            logger.error("❌ Webhook URL not provided. Either:")
+            logger.error("Webhook URL not provided. Either:")
             logger.error("   - Pass --webhook-url argument, OR")
             logger.error("   - Set HARDCODED_WEBHOOK_URL in the script")
             return 1
         
         if "YOUR_WEBHOOK" in webhook_url or "<YOUR_WEBHOOK" in webhook_url:
-            logger.error("❌ Webhook URL appears to be unconfigured placeholder")
+            logger.error("Webhook URL appears to be unconfigured placeholder")
             logger.error("   Please set a valid webhook URL")
             return 1
         
@@ -334,7 +269,7 @@ Examples:
         if args.images:
             # Use provided individual images
             image_paths = [os.path.abspath(img) for img in args.images]
-            logger.info(f"📦 Processing {len(image_paths)} provided images")
+            logger.info(f"Processing {len(image_paths)} provided images")
         else:
             # Use folder scanning
             image_paths = find_images_in_folder(args.folder)
@@ -345,7 +280,7 @@ Examples:
         
         # Validate we have images to process
         if not image_paths:
-            logger.error("❌ No valid images found to process")
+            logger.error("No valid images found to process")
             return 1
         
         # Initialize and run uploader
@@ -357,14 +292,15 @@ Examples:
             min_image_width=args.min_width,
             min_image_height=args.min_height,
             max_retries=args.max_retries,
-            backoff_delay=args.backoff_delay
+            backoff_delay=args.backoff_delay,
+            post_name=args.post_name
         )
         
         uploader.upload_images(image_paths)
         return 0
         
     except Exception as e:
-        logger.error(f"💥 Fatal error: {e}")
+        logger.error(f"Fatal error: {e}")
         return 1
 
 if __name__ == '__main__':

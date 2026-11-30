@@ -13,20 +13,7 @@ You may also change the hardcoded webhook URL in the script itself.
 
 ## Contribution Guide
 
-To contribute, install `Discord Image Uploader`, use PDM (Python Development Master):
-
-1. **Install PDM**:
-   - Follow the installation instructions [here](https://pdm.fming.dev/latest/, "Official Site").
-   
-2. **Clone the Repository**:
-   - Clone the `Discord Image Uploader` repository to your local machine.
-
-3. **Install Dependencies**:
-   - Navigate to the repository's root directory and run:
-
-     ```sh
-     pdm install
-     ```
+To contribute, install `Discord Image Uploader` via Poetry or PDM, then send your PR :3
 
 ## How to Use the Module
 
@@ -37,12 +24,10 @@ To contribute, install `Discord Image Uploader`, use PDM (Python Development Mas
    - Place images in `./images/` directory.
 
 3. **Run the Module**:
-   - Execute `pdm run ./src/discord_aiu.py`. The module will validate and upload the images, logging the process.
+   - Execute `py ./src/discord_aiu.py`. The module will validate and upload the images, logging the process.
 
 4. **Check Logs**:
    - Review `image_uploader.log` for logs and metrics related to the uploads.
-
----
 
 ## Features
 
@@ -58,9 +43,7 @@ To contribute, install `Discord Image Uploader`, use PDM (Python Development Mas
 
 - **Periodic Metrics Logging**: Logs metrics periodically during the upload process.
 
----
-
-##### ***[Click here for the outdated, yet stable version: Release v1.2](https://github.com/Daethyra/Webhook-Automation/releases/tag/v1.2, "Direct link")***
-
 ## License
-This project is licensed under the GNU Affero General Public License (APL).
+This project is licensed under the MIT License.
+
+---
